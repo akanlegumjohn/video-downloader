@@ -1,0 +1,248 @@
+#!/bin/bash
+# ytdl — download videos from YouTube (and 1,000+ other sites) with yt-dlp,
+# It tries without any sign-in first; only if the site insists (e.g. YouTube's
+# "confirm you're not a bot" check) does it retry with your browser's sign-in.
+
+VERSION="1.2.0"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+# ---- Defaults (change them in ~/.config/ytdl/config) -----------------------
+BROWSER="chrome"            # chrome, firefox, safari, brave, edge, arc… or "none"
+DOWNLOAD_DIR="$HOME/Downloads"
+QUALITY="720"               # max height: 360, 480, 720, 1080, 1440, 2160 or "best"
+ALWAYS_SIGN_IN="no"         # "yes" = use the browser sign-in from the start
+
+CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/ytdl/config"
+# shellcheck disable=SC1090
+[ -f "$CONFIG_FILE" ] && . "$CONFIG_FILE"
+
+# --app: machine-readable output for the Video Downloader app (no colours,
+# one progress line per update, SAVED|/ERRORKIND| markers).
+app=0
+for a in "$@"; do [ "$a" = "--app" ] && app=1; done
+
+if [ "$app" -eq 1 ]; then
+  bold=""; red=""; green=""; yellow=""; reset=""
+else
+  bold=$'\033[1m'; red=$'\033[31m'; green=$'\033[32m'; yellow=$'\033[33m'; reset=$'\033[0m'
+fi
+die()  { echo "${red}Error:${reset} $*" >&2; exit 1; }
+info() { echo "${bold}$*${reset}"; }
+
+usage() {
+  cat <<EOF
+${bold}ytdl $VERSION${reset} — download videos with yt-dlp using your browser's sign-in
+
+${bold}Usage${reset}
+  ytdl [options] <link> [<link> ...]
+  ytdl                      uses the link on your clipboard, or asks for one
+
+${bold}Options${reset}
+  -q, --quality N     Max video height: 360, 480, 720, 1080, 2160 or best  (now: $QUALITY)
+  -a, --audio         Audio only, as .m4a
+      --mp3           Audio only, as .mp3
+  -o, --output DIR    Save to this folder                                  (now: $DOWNLOAD_DIR)
+  -b, --browser NAME  Browser sign-in to use if a site asks for one, or "none" (now: $BROWSER)
+  -s, --always-sign-in  Use that sign-in from the start instead of only as a fallback
+  -p, --playlist      Download the whole playlist when the link is part of one
+  -r, --reveal        Show the finished file in Finder
+  -u, --update        Update yt-dlp (fixes most sudden "it stopped working" errors)
+      --check         Check (and install) yt-dlp, ffmpeg and deno, then exit
+      --info          Print the video's details as JSON instead of downloading
+  -h, --help          Show this help
+  -v, --version       Show the version
+
+${bold}Examples${reset}
+  ytdl https://www.youtube.com/watch?v=VIDEO_ID
+  ytdl -q 1080 https://youtu.be/VIDEO_ID
+  ytdl --mp3 https://youtu.be/VIDEO_ID
+  ytdl -b firefox -o ~/Movies https://youtu.be/VIDEO_ID
+
+${bold}Defaults${reset} live in $CONFIG_FILE
+EOF
+}
+
+ensure_deps() {
+  local missing=() c
+  for c in yt-dlp ffmpeg deno; do
+    command -v "$c" >/dev/null 2>&1 || missing+=("$c")
+  done
+  if [ ${#missing[@]} -gt 0 ]; then
+    command -v brew >/dev/null 2>&1 || die "Missing ${missing[*]}, and Homebrew isn't installed (https://brew.sh)."
+    info "Installing missing tools with Homebrew: ${missing[*]}"
+    brew install "${missing[@]}" || die "Couldn't install ${missing[*]}."
+  fi
+}
+
+update_ytdlp() {
+  if command -v brew >/dev/null 2>&1 && brew list yt-dlp >/dev/null 2>&1; then
+    brew upgrade yt-dlp || true
+  else
+    yt-dlp -U
+  fi
+  echo "yt-dlp is now version $(yt-dlp --version)"
+}
+
+need_arg() { [ -n "${2:-}" ] && [ "${2#-}" = "$2" ] || die "$1 needs a value. See: ytdl --help"; }
+
+# ---- Parse options ----------------------------------------------------------
+mode="video"; playlist=0; reveal=0; infomode=0; urls=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -q|--quality)  need_arg "$1" "${2:-}"; QUALITY="$2"; shift 2 ;;
+    -a|--audio)    mode="m4a"; shift ;;
+    --mp3)         mode="mp3"; shift ;;
+    -o|--output)   need_arg "$1" "${2:-}"; DOWNLOAD_DIR="$2"; shift 2 ;;
+    -b|--browser)  need_arg "$1" "${2:-}"; BROWSER="$2"; shift 2 ;;
+    -p|--playlist) playlist=1; shift ;;
+    -s|--always-sign-in) ALWAYS_SIGN_IN="yes"; shift ;;
+    -r|--reveal)   reveal=1; shift ;;
+    --app)         shift ;;
+    --info)        infomode=1; shift ;;
+    -u|--update)  ensure_deps; update_ytdlp; exit 0 ;;
+    --check)       ensure_deps; echo "${green}All set:${reset} yt-dlp $(yt-dlp --version), $(ffmpeg -version | head -1 | cut -d' ' -f1-3), $(deno --version | head -1)"; exit 0 ;;
+    -h|--help)     usage; exit 0 ;;
+    -v|--version)  echo "ytdl $VERSION"; exit 0 ;;
+    --)            shift; while [ $# -gt 0 ]; do urls+=("$1"); shift; done ;;
+    -*)            die "Unknown option $1. See: ytdl --help" ;;
+    *)             urls+=("$1"); shift ;;
+  esac
+done
+
+case "$QUALITY" in
+  best) ;;
+  ''|*[!0-9]*) die "Quality must be a number like 720 or 1080, or \"best\" (got \"$QUALITY\")." ;;
+esac
+
+# No link given: take it from the clipboard, or ask.
+if [ ${#urls[@]} -eq 0 ]; then
+  clip="$(pbpaste 2>/dev/null | head -1 | tr -d '[:space:]')"
+  case "$clip" in
+    http://*|https://*) echo "Using the link on your clipboard: $clip"; urls=("$clip") ;;
+    *) read -r -p "Paste a video link: " link
+       link="$(echo "$link" | tr -d '[:space:]')"
+       [ -n "$link" ] || die "No link given."
+       urls=("$link") ;;
+  esac
+fi
+
+ensure_deps
+
+donelist="$(mktemp -t ytdl-done)"; errlog="$(mktemp -t ytdl-err)"; outfile=""
+trap 'rm -f "$donelist" "$errlog" ${outfile:+"$outfile"}' EXIT
+
+if [ "$infomode" -eq 1 ]; then
+  # ---- Details only (title, thumbnail, formats…) as JSON on stdout ----------
+  outfile="$(mktemp -t ytdl-info)"
+  args=(-J --no-playlist --no-warnings)
+  exec 3>&1 1>&2          # everything except the JSON goes to stderr
+else
+  # ---- Build the download command -------------------------------------------
+  mkdir -p "$DOWNLOAD_DIR" || die "Can't create $DOWNLOAD_DIR"
+  args=(
+    -P "$DOWNLOAD_DIR"
+    -o "%(title).150B [%(id)s].%(ext)s"
+    --no-mtime --embed-metadata --embed-chapters
+    --retries 10 --fragment-retries 10
+  )
+  [ "$playlist" -eq 1 ] || args+=(--no-playlist)
+
+  case "$mode" in
+    video)
+      if [ "$QUALITY" = "best" ]; then sort="res,vcodec:h264,acodec:aac"; else sort="res:$QUALITY,vcodec:h264,acodec:aac"; fi
+      args+=(-f "bv*+ba/b" -S "$sort" --merge-output-format mp4) ;;
+    m4a) args+=(-f "ba[ext=m4a]/ba" -x --audio-format m4a) ;;
+    mp3) args+=(-f "ba" -x --audio-format mp3 --audio-quality 0) ;;
+  esac
+
+  args+=(--print-to-file after_move:filepath "$donelist")
+  if [ "$app" -eq 1 ]; then
+    # Fields are separated by the ASCII unit separator so titles can contain anything.
+    S=$'\x1f'
+    args+=(--newline --progress-template "download:PROGRESS${S}%(progress._percent_str)s${S}%(progress._speed_str)s${S}%(progress._eta_str)s${S}%(progress._total_bytes_str)s${S}%(progress._total_bytes_estimate_str)s${S}%(progress._downloaded_bytes_str)s${S}%(info.thumbnail)s${S}%(info.uploader)s${S}%(info.duration_string)s${S}%(info.title)s")
+  fi
+
+  info "Downloading to $DOWNLOAD_DIR  (quality: $([ "$mode" = video ] && echo "$QUALITY" || echo "audio $mode"))"
+fi
+
+# One attempt. $1 = "signin" to use the browser sign-in, anything else for none.
+# Runs yt-dlp in the background so Cancel (SIGTERM/SIGINT) can stop it cleanly.
+run_once() {
+  local extra=()
+  [ "$1" = "signin" ] && extra=(--cookies-from-browser "$BROWSER")
+  : > "$errlog"
+  if [ -n "$outfile" ]; then
+    yt-dlp "${args[@]}" ${extra[@]+"${extra[@]}"} -- "${urls[0]}" > "$outfile" 2> >(tee -a "$errlog" >&2) &
+  else
+    yt-dlp "${args[@]}" ${extra[@]+"${extra[@]}"} -- "${urls[@]}" 2> >(tee -a "$errlog" >&2) &
+  fi
+  ytpid=$!
+  trap 'kill -INT $ytpid 2>/dev/null; wait $ytpid 2>/dev/null; echo; echo "Cancelled."; [ "$app" -eq 1 ] && echo "ERRORKIND|cancelled"; exit 130' TERM INT
+  wait $ytpid
+  local rc=$?
+  trap - TERM INT
+  sleep 0.3   # let tee finish writing the error log
+  return $rc
+}
+
+# Errors that mean "this site wants you signed in".
+needs_signin() { grep -qiE "not a bot|Sign in to|log ?in|--cookies|members[- ]only|Join this channel|age[- ]restricted|inappropriate for some users|private video" "$errlog"; }
+
+if [ "$BROWSER" != "none" ] && [ "$ALWAYS_SIGN_IN" = "yes" ]; then
+  used_signin=1; run_once signin; status=$?
+else
+  used_signin=0; run_once none; status=$?
+  if [ $status -ne 0 ] && [ "$BROWSER" != "none" ] && needs_signin; then
+    echo
+    info "The site wants a sign-in — trying again with your $BROWSER sign-in…"
+    [ "$app" -eq 1 ] && echo "STAGE|signin"
+    used_signin=1; run_once signin; status=$?
+  fi
+fi
+
+# ---- Report -----------------------------------------------------------------
+if [ "$infomode" -eq 1 ] && [ $status -eq 0 ] && [ -s "$outfile" ]; then
+  cat "$outfile" >&3
+  exit 0
+fi
+if [ "$infomode" -eq 0 ] && [ $status -eq 0 ] && [ -s "$donelist" ]; then
+  echo
+  echo "${green}${bold}Done!${reset} Saved:"
+  sed 's/^/  /' "$donelist"
+  [ "$app" -eq 1 ] && sed 's/^/SAVED|/' "$donelist"
+  if [ "$reveal" -eq 1 ]; then open -R "$(tail -1 "$donelist")"; fi
+  exit 0
+fi
+
+echo
+echo "${red}${bold}The download didn't finish.${reset}"
+if grep -qiE "cookies database|Operation not permitted|could not copy .* cookie" "$errlog"; then
+  [ "$app" -eq 1 ] && echo "ERRORKIND|cookies"
+  cat <<EOF
+${yellow}This app can't read $BROWSER's sign-in.${reset}
+  • System Settings → Privacy & Security → Full Disk Access → turn on the app
+    you're running this from (Terminal or Video Downloader), then reopen it.
+  • Or try another browser you're signed in to:  ytdl -b firefox <link>
+EOF
+elif grep -qiE "not a bot|Sign in to confirm" "$errlog"; then
+  [ "$app" -eq 1 ] && echo "ERRORKIND|bot"
+  if [ "$BROWSER" = "none" ]; then
+    tip="Use your browser's sign-in:  ytdl -b chrome <link>"
+  else
+    tip="Open YouTube in $BROWSER and make sure you're signed in, then run this again."
+  fi
+  cat <<EOF
+${yellow}YouTube is asking to confirm you're not a bot.${reset}
+  • $tip
+  • Update yt-dlp:  ytdl --update
+  • Or switch network (VPN / phone hotspot).
+EOF
+else
+  [ "$app" -eq 1 ] && echo "ERRORKIND|other"
+  cat <<EOF
+${yellow}Things to try:${reset}
+  • Update yt-dlp (the most common fix):  ytdl --update
+  • Run the same command again — it resumes where it stopped.
+EOF
+fi
+exit 1
