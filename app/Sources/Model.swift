@@ -331,7 +331,7 @@ final class AppModel: ObservableObject {
             } else if err.contains("ERRORKIND|cancelled") {
                 return
             } else {
-                let line = err.split(separator: "\n").last { $0.hasPrefix("ERROR:") }
+                let line = err.split(separator: "\n").last { $0.hasPrefix("ERROR:") || $0.hasPrefix("Error:") }
                     .map { String($0.dropFirst(6)).trimmingCharacters(in: .whitespaces) }
                 self.preview = .failed(Self.friendlyError(line ?? "No video found at this link."), needsPermission: false)
             }
@@ -465,7 +465,7 @@ final class AppModel: ObservableObject {
             case "cancelled": job.cancelRequested = true
             default: job.failKind = .other
             }
-        } else if line.hasPrefix("ERROR:") {
+        } else if line.hasPrefix("ERROR:") || line.hasPrefix("Error:") {
             job.lastError = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
         } else if line.contains("Installing missing tools") {
             job.message = "Installing helper tools (first run only)…"

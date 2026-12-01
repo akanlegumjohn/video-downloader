@@ -9,6 +9,10 @@
   Built with SwiftUI on top of <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>.
 </p>
 
+<p align="center">
+  <a href="https://github.com/akanlegumjohn/video-downloader/releases/latest"><b>⬇ Download the latest version</b></a>
+</p>
+
 ---
 
 ## Features
@@ -25,13 +29,30 @@
 - **Follows light and dark mode**, with standard Mac controls throughout.
 - **Command line tool too:** `ytdl <link>` does the same from Terminal.
 
-## Requirements
+## Download (ready-made app)
+
+1. Download the `.zip` from the [latest release](https://github.com/akanlegumjohn/video-downloader/releases/latest), unzip it, and drag **Video Downloader.app** into **Applications**.
+2. Install the tools it uses (once):
+   ```bash
+   brew install yt-dlp ffmpeg deno
+   ```
+   No Homebrew yet? Get it from [brew.sh](https://brew.sh).
+3. Open the app. The first time, macOS says it can't verify the developer, because the app isn't notarized by Apple (that needs a paid developer account). Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Or run this once:
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/Video Downloader.app"
+   ```
+
+It works on macOS 13 Ventura or later, on Apple silicon and Intel Macs. The `ytdl` command isn't in the download; build from source (below) if you want it.
+
+## Build from source
+
+### Requirements
 
 - macOS 13 Ventura or later (Apple silicon or Intel)
 - [Homebrew](https://brew.sh). The installer uses it to add `yt-dlp`, `ffmpeg` and `deno` if they're missing.
-- Apple's Command Line Tools, to build the app. Install them with `xcode-select --install`.
+- Apple's Command Line Tools: `xcode-select --install`
 
-## Install
+### Install
 
 ```bash
 git clone https://github.com/akanlegumjohn/video-downloader.git
@@ -53,7 +74,7 @@ To uninstall:
 bash install.sh --uninstall
 ```
 
-### One-time setup for sites that need a sign-in
+## One-time setup for sites that need a sign-in
 
 Most downloads work straight away. Some sites, including YouTube at times, only allow a download when you're signed in. For those, the app borrows your browser's sign-in (Chrome by default; change it in Settings). macOS only allows this once you give permission:
 
@@ -68,7 +89,7 @@ Most downloads work straight away. Some sites, including YouTube at times, only 
 | What | How |
 | --- | --- |
 | **yt-dlp** (the part that most often goes out of date) | Automatic, weekly. You can also use **Settings → Check for Updates**, or run `ytdl --update`. |
-| **The app** | `git pull && bash install.sh` |
+| **The app** | Download the newest [release](https://github.com/akanlegumjohn/video-downloader/releases), or, if you built from source, `git pull && bash install.sh` |
 | **ffmpeg / deno** | `brew upgrade ffmpeg deno` |
 
 If downloads suddenly start failing, update yt-dlp first. That's the usual fix.
@@ -99,8 +120,20 @@ Defaults for the command live in `~/.config/ytdl/config`.
 Build without installing:
 
 ```bash
-bash app/build-app.sh          # creates app/build/Video Downloader.app
+bash app/build-app.sh                              # creates app/build/Video Downloader.app
+ARCHS="arm64 x86_64" bash app/build-app.sh         # universal build (Apple silicon + Intel)
 ```
+
+### Publishing a new version
+
+Push a version tag, and GitHub Actions builds a universal app and attaches it to a new release:
+
+```bash
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+You can watch it under the repo's **Actions** tab. The release notes list the changes since the previous tag.
 
 ### Checking the layout without clicking through it
 

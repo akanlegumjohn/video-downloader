@@ -68,7 +68,7 @@ ensure_deps() {
     command -v "$c" >/dev/null 2>&1 || missing+=("$c")
   done
   if [ ${#missing[@]} -gt 0 ]; then
-    command -v brew >/dev/null 2>&1 || die "Missing ${missing[*]}, and Homebrew isn't installed (https://brew.sh)."
+    command -v brew >/dev/null 2>&1 || die "Needs ${missing[*]}. Install Homebrew from https://brew.sh, then run: brew install ${missing[*]}"
     info "Installing missing tools with Homebrew: ${missing[*]}"
     brew install "${missing[@]}" || die "Couldn't install ${missing[*]}."
   fi

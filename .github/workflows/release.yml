@@ -1,0 +1,91 @@
+# Builds a universal (Apple silicon + Intel) "Video Downloader.app" and attaches
+# it to a GitHub Release.
+#
+#   • Push a tag like v1.2.0  → builds and publishes the release for that tag.
+#   • Run it by hand (Actions → Release → Run workflow) → builds and keeps the
+#     zip as a workflow artifact, without publishing a release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the app (universal)
+        env:
+          ARCHS: arm64 x86_64
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: bash app/build-app.sh "$RUNNER_TEMP/out"
+
+      - name: Check the build
+        run: |
+          app="$RUNNER_TEMP/out/Video Downloader.app"
+          lipo -archs "$app/Contents/MacOS/VideoDownloader"
+          codesign -v "$app"
+          test -x "$app/Contents/Resources/ytdl"
+
+      - name: Zip it
+        id: zip
+        run: |
+          name="Video-Downloader-${{ steps.version.outputs.version }}-macOS.zip"
+          ditto -c -k --keepParent "$RUNNER_TEMP/out/Video Downloader.app" "$RUNNER_TEMP/$name"
+          shasum -a 256 "$RUNNER_TEMP/$name" | tee "$RUNNER_TEMP/$name.sha256"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the zip as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.zip.outputs.name }}
+          path: |
+            ${{ runner.temp }}/${{ steps.zip.outputs.name }}
+            ${{ runner.temp }}/${{ steps.zip.outputs.name }}.sha256
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          cat > "$notes" <<'EOF'
+          ## Install
+
+          1. Download **Video-Downloader-…-macOS.zip** below and unzip it.
+          2. Drag **Video Downloader.app** into your **Applications** folder.
+          3. Install the tools it uses (once):
+             ```bash
+             brew install yt-dlp ffmpeg deno
+             ```
+             No Homebrew yet? Get it from https://brew.sh.
+          4. Open the app. macOS will say it can't verify the developer (the app isn't notarized by Apple).
+             Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+             Or run: `xattr -dr com.apple.quarantine "/Applications/Video Downloader.app"`
+
+          Works on macOS 13 Ventura or later, on Apple silicon and Intel Macs.
+
+          ## Changes
+          EOF
+          gh release create "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/${{ steps.zip.outputs.name }}" \
+            "$RUNNER_TEMP/${{ steps.zip.outputs.name }}.sha256" \
+            --title "Video Downloader ${{ steps.version.outputs.version }}" \
+            --notes-file "$notes" \
+            --generate-notes
